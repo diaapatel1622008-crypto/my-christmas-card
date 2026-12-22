@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="data:,">
+  <title>Merry Christmas Niyati</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      margin: 0;
+      background: #070b1d;
+      overflow-x: hidden;
+      font-family: Georgia, "Times New Roman", serif;
+    }
+    body {
+      display: grid;
+      place-items: center;
+      min-height: 100dvh;
+    }
+    main {
+      position: relative;
+      width: min(100vw, 900px);
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      background: #070b1d;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 100dvh;
+      object-fit: contain;
+    }
+    #replay {
+      position: fixed;
+      z-index: 10;
+      right: max(14px, env(safe-area-inset-right));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      border: 0;
+      border-radius: 999px;
+      padding: 11px 18px;
+      background: rgba(245, 222, 176, 0.94);
+      color: #1b1424;
+      font: 700 15px Helvetica, Arial, sans-serif;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="scene" width="900" height="960" aria-label="Animated Christmas card for Niyati"></canvas>
+  </main>
+  <button id="replay" type="button" aria-label="Replay the animation">Replay</button>
+
+  <script>
+    const canvas = document.querySelector("#scene");
+    const ctx = canvas.getContext("2d");
+    const W = 900;
+    const H = 960;
+    const TAU = Math.PI * 2;
+    const SKY_TOP = "#070b1d";
+    const SKY_MID = "#131d3b";
+    const SKY_BOT = "#26183a";
+    let elapsed = 0;
+    let lastFrame = performance.now();
+    let lastDigit = null;
+    let audioContext = null;
+
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (e0, e1, x) => {
+      if (e1 === e0) return x >= e1 ? 1 : 0;
+      const t = clamp((x - e0) / (e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const easeOutBack = t => {
+      t = clamp(t, 0, 1);
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * (t - 1) * (t - 1);
+    };
+    const hexRgb = hex => {
+      const h = hex.replace("#", "");
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    };
+    const lerpColor = (c1, c2, t) => {
+      t = clamp(t, 0, 1);
+      const a = hexRgb(c1);
+      const b = hexRgb(c2);
+      return `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], t))).join(",")})`;
+    };
+
+    function roundRect(x, y, w, h, r = 0) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+    }
+    function oval(x0, y0, x1, y1, fill, stroke = null, width = 1) {
+      ctx.beginPath();
+      ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, TAU);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.stroke(); }
+    }
+    function rect(x0, y0, x1, y1, fill, stroke = null, width = 1) {
+      ctx.fillStyle = fill;
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); }
+    }
+    function line(points, stroke, width = 1) {
+      ctx.beginPath();
+      ctx.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    }
+    function text(label, x, y, size, color, weight = "", align = "center", family = "Georgia") {
+      ctx.fillStyle = color;
+      ctx.font = `${weight} ${size}px ${family}`;
+      ctx.textAlign = align;
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x, y);
+    }
+
+    const stars = Array.from({length: 70}, () => [
+      Math.random() * W, Math.random() * H * 0.62, Math.random() * 1.5 + 0.9, Math.random() * TAU
+    ]);
+    const snow = Array.from({length: 75}, () => [
+      Math.random() * W, Math.random() * H, Math.random() * 30 + 22, Math.random() * 1.8 + 1.4
+    ]);
+    const colors = ["#fff2c2", "#ffd27d", "#fbd0dc", "#b5f2df"];
+    const sparkles = Array.from({length: 24}, (_, i) => [
+      i * TAU / 24, Math.random() * 180 + 160, Math.random() * 5 + 5.5, colors[i % 4]
+    ]);
+
+    function drawSky(t) {
+      const bands = 24;
+      const bh = H / bands;
+      for (let i = 0; i < bands; i++) {
+        const u = i / (bands - 1);
+        const col = u < 0.55
+          ? lerpColor(SKY_TOP, SKY_MID, u / 0.55)
+          : lerpColor(SKY_MID, SKY_BOT, (u - 0.55) / 0.45);
+        rect(0, i * bh, W, (i + 1) * bh + 1.5, col);
+      }
+      for (const [sx, sy, r, phase] of stars) {
+        const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.5 + phase));
+        oval(sx - r, sy - r, sx + r, sy + r, lerpColor(SKY_MID, "#fff6dc", tw));
+      }
+      const curtains = [
+        [150, 34, 0.007, 0.65, "#195e6b", 44],
+        [205, 28, 0.009, 0.90, "#2f7c78", 30],
+        [250, 22, 0.006, 1.35, "#54327a", 24]
+      ];
+      for (const [baseY, amp, freq, speed, col, width] of curtains) {
+        const pts = [];
+        for (let x = 0; x <= W + 40; x += 40) {
+          pts.push(x, baseY + Math.sin(t * speed + x * freq) * amp + Math.cos(t * 0.4 + x * 0.003) * 10);
+        }
+        line(pts, col, width);
+      }
+      const mx = W - 125, my = 130;
+      oval(mx - 64, my - 64, mx + 64, my + 64, "#222a4d");
+      oval(mx - 32, my - 32, mx + 32, my + 32, "#f7ebd2");
+      oval(mx - 18, my - 38, mx + 44, my + 24, SKY_TOP);
+    }
+
+    function drawLights(t) {
+      const bulbs = ["#ffd27d", "#ff7b9c", "#7be0c3", "#fff1c7", "#f5b882"];
+      const pts = [];
+      for (let i = 0; i <= 10; i++) pts.push(i * W / 10, i % 2 === 0 ? 14 : 44);
+      ctx.beginPath();
+      ctx.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+      ctx.strokeStyle = "#445075";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      for (let i = 0; i < 20; i++) {
+        const frac = i / 20;
+        const x = frac * W;
+        const seg = Math.floor(frac * 10);
+        const localX = frac * 10 - seg;
+        const sag = 4 * localX * (1 - localX) * (seg % 2 === 0 ? 30 : -16);
+        const y = (seg % 2 === 0 ? 14 : 44) + sag + 8;
+        const col = bulbs[i % bulbs.length];
+        const pulse = 0.55 + 0.45 * Math.sin(t * 3.4 + i * 0.9);
+        const r = 5.5 + 2.2 * pulse;
+        oval(x - r * 2.5, y - r * 2.5, x + r * 2.5, y + r * 2.5, lerpColor(SKY_TOP, col, 0.28 * pulse));
+        oval(x - r, y - r, x + r, y + r, col, "#fff9eb", 1);
+      }
+    }
+
+    function drawPines() {
+      const base = H - 12;
+      const trees = [[48,92],[112,132],[186,88],[245,72],[675,78],[735,104],[802,142],[860,102]];
+      ctx.beginPath();
+      for (const [tx, th] of trees) {
+        ctx.moveTo(tx - th * 0.46, base);
+        ctx.lineTo(tx, base - th);
+        ctx.lineTo(tx + th * 0.46, base);
+        ctx.closePath();
+        ctx.fillStyle = "#101b30";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(tx - th * 0.16, base - th * 0.65);
+        ctx.lineTo(tx, base - th);
+        ctx.lineTo(tx + th * 0.16, base - th * 0.65);
+        ctx.closePath();
+        ctx.fillStyle = "#dce8f8";
+        ctx.fill();
+      }
+      rect(0, base - 10, W, H, "#192944");
+    }
+
+    function playTone(freq, duration) {
+      try {
+        audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        osc.frequency.value = freq;
+        osc.type = "sine";
+        gain.gain.setValueAtTime(0.08, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + duration / 1000);
+        osc.connect(gain).connect(audioContext.destination);
+        osc.start();
+        osc.stop(audioContext.currentTime + duration / 1000);
+      } catch (_) {}
+    }
+
+    function drawSanta(cx, cy, t) {
+      const bob = Math.sin(t * 2.2) * 7;
+      const wave = Math.sin(t * 6.5) * 18;
+      const y = cy + bob;
+      oval(cx - 84, y - 25, cx + 84, y + 150, "#9e2438", "#f7dce2", 2);
+      line([cx, y - 20, cx, y + 144], "#f5e6c8", 12);
+      rect(cx - 80, y + 54, cx + 80, y + 76, "#221924");
+      rect(cx - 20, y + 49, cx + 20, y + 81, "#e8c88c", "#fff6e0", 1);
+      line([cx + 68, y + 10, cx + 156, y - 56 + wave], "#9e2438", 26);
+      oval(cx + 140, y - 75 + wave, cx + 172, y - 43 + wave, "#f7d5c4", "#fff5f0", 1);
+
+      const gx = cx - 122, gy = y + 66;
+      line([cx - 64, y + 18, gx + 12, gy], "#9e2438", 24);
+      rect(gx - 42, gy - 26, gx + 42, gy + 42, "#7c1d38", "#f2c8d6", 2);
+      rect(gx - 8, gy - 26, gx + 8, gy + 42, "#e8c88c");
+      rect(gx - 18, gy - 54, gx + 34, gy - 14, "#fbf6ec", "#e8c88c", 2);
+      text("Card", gx + 8, gy - 34, 10, "#7c1d38");
+
+      oval(cx - 48, y - 124, cx + 48, y - 28, "#f7d5c4", "#fff5f0", 1);
+      oval(cx - 58, y - 68, cx + 58, y + 18, "#fbf7f2", "#e6dfd7", 1);
+      oval(cx - 17, y - 86, cx - 8, y - 77, "#221924");
+      oval(cx + 8, y - 86, cx + 17, y - 77, "#221924");
+      oval(cx - 8, y - 76, cx + 8, y - 62, "#e07a84");
+      ctx.beginPath();
+      ctx.moveTo(cx - 56, y - 102);
+      ctx.lineTo(cx + 56, y - 102);
+      ctx.lineTo(cx + 96, y - 176);
+      ctx.closePath();
+      ctx.fillStyle = "#9e2438";
+      ctx.fill();
+      ctx.strokeStyle = "#f7dce2";
+      ctx.stroke();
+      rect(cx - 64, y - 116, cx + 64, y - 92, "#fbf7f2", "#e6dfd7", 1);
+      oval(cx + 84, y - 190, cx + 114, y - 160, "#fbf7f2", "#e6dfd7", 1);
+    }
+
+    function drawOpenCard(cx, cy, openT) {
+      const halfW = 160 + 210 * smoothstep(0, 1, openT);
+      const halfH = 235;
+      const lx0 = cx - halfW, lx1 = cx - 10;
+      rect(lx0, cy - halfH, lx1, cy + halfH, "#f2e3ca", "#dfc18c", 2);
+      text("For", (lx0 + lx1) / 2, cy - 18, 26, "#8f1d3f", "italic");
+      text("Niyati", (lx0 + lx1) / 2, cy + 22, 26, "#8f1d3f", "italic");
+
+      const rx0 = cx + 10, rx1 = cx + halfW;
+      const ry0 = cy - halfH, ry1 = cy + halfH;
+      rect(rx0, ry0, rx1, ry1, "#fbf6ec", "#e8c88c", 2);
+      if (openT > 0.35) {
+        const alpha = smoothstep(0.35, 0.85, openT);
+        const accent = lerpColor("#fbf6ec", "#8f1d3f", alpha);
+        const border = lerpColor("#fbf6ec", "#dfc18c", alpha);
+        const rx = (rx0 + rx1) / 2;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(rx0 + 20, ry0 + 20, rx1 - rx0 - 40, ry1 - ry0 - 40);
+        text("Merry Christmas Niyati", rx, cy - 150, 19, accent, "italic");
+        line([rx - 80, cy - 118, rx + 80, cy - 118], border, 1);
+        const lines = [
+          "Warm light for winter days,",
+          "gentle laughter in your heart,",
+          "and every wish in full bloom."
+        ];
+        lines.forEach((lineText, i) => {
+          const lineT = smoothstep(0.35 + i * 0.14, 0.72 + i * 0.14, openT);
+          text(lineText, rx, [cy - 66, cy - 18, cy + 30][i], 14, lerpColor("#fbf6ec", "#2d1724", lineT));
+        });
+        text("Warmly yours", rx, cy + 148, 14, accent, "italic");
+      }
+    }
+
+    function drawRose(cx, cy, r, palette, scale, tilt) {
+      const [shadow, mid, highlight, center] = palette;
+      const rad = r * scale;
+      if (rad < 3) return;
+      for (let i = 0; i < 5; i++) {
+        const ang = tilt + i * TAU / 5 + 0.3;
+        const sx = cx + Math.cos(ang) * rad * 0.92;
+        const sy = cy + Math.sin(ang) * rad * 0.92;
+        oval(sx - rad * 0.22, sy - rad * 0.12, sx + rad * 0.22, sy + rad * 0.12, "#356855");
+      }
+      for (let i = 0; i < 7; i++) {
+        const ang = tilt + i * TAU / 7;
+        const px = cx + Math.cos(ang) * rad * 0.52;
+        const py = cy + Math.sin(ang) * rad * 0.52;
+        const pr = Math.max(3, rad * 0.48);
+        const col = i % 3 === 0 ? highlight : (i % 2 === 0 ? mid : shadow);
+        oval(px - pr, py - pr * 0.85, px + pr, py + pr * 0.85, col, "#ffe8ee", 1);
+      }
+      for (let i = 0; i < 5; i++) {
+        const ang = tilt + i * TAU / 5 + 0.45;
+        const px = cx + Math.cos(ang) * rad * 0.31;
+        const py = cy + Math.sin(ang) * rad * 0.31;
+        const pr = Math.max(2.6, rad * 0.36);
+        oval(px - pr, py - pr * 0.82, px + pr, py + pr * 0.82, i % 2 === 0 ? highlight : mid, "#fff5f7", 1);
+      }
+      const hr = Math.max(2.4, rad * 0.26);
+      oval(cx - hr, cy - hr * 0.9, cx + hr, cy + hr * 0.9, center, "#ffd6e0", 1);
+    }
+
+    function drawBouquet(cx, baseY, bloomT, sway) {
+      const rise = easeOutBack(smoothstep(0, 0.85, bloomT));
+      const petal = smoothstep(0.15, 1, bloomT);
+      const stems = [[-138,-195],[-92,-268],[-46,-314],[0,-345],[46,-314],[92,-268],[138,-195],[0,-250]];
+      for (const [ox, oy] of stems) {
+        const tx = cx + ox * rise + sway * 26;
+        const ty = baseY + oy * rise;
+        ctx.beginPath();
+        ctx.moveTo(cx, baseY + 45);
+        ctx.quadraticCurveTo((cx + tx) / 2, (baseY + ty) / 2, tx, ty);
+        ctx.strokeStyle = "#46836c";
+        ctx.lineWidth = 6;
+        ctx.stroke();
+      }
+      const palettes = [
+        ["#6e142d","#b92b4d","#eb7a94","#ffd2dc"],
+        ["#852245","#d04b6f","#f6a4ba","#ffe6ed"],
+        ["#944560","#da7b98","#fbd0dc","#fff6f8"]
+      ];
+      const blooms = [[-134,-196,44,0,0.2],[134,-196,44,1,0.8],[-94,-270,52,0,1.4],[94,-270,52,2,0.5],[-46,-314,56,1,1.1],[46,-314,56,2,1.7],[0,-346,48,2,0.3],[0,-252,68,0,0.9]];
+      for (const [ox, oy, rad, pi, tilt] of blooms) {
+        drawRose(cx + ox * rise + sway * 26, baseY + oy * rise, rad, palettes[pi], petal, tilt + sway * 0.25);
+      }
+      const wy = baseY - 36 * rise;
+      ctx.beginPath();
+      ctx.moveTo(cx - 134 * rise, wy - 110 * rise);
+      ctx.lineTo(cx + 134 * rise, wy - 110 * rise);
+      ctx.lineTo(cx + 50 * rise, wy + 60 * rise);
+      ctx.lineTo(cx - 50 * rise, wy + 60 * rise);
+      ctx.closePath();
+      ctx.fillStyle = "#cbb291";
+      ctx.fill();
+      ctx.strokeStyle = "#efe3d0";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      line([cx - 56 * rise, wy - 8 * rise, cx + 56 * rise, wy - 8 * rise], "#9e2a4b", 11);
+      oval(cx - 32 * rise, wy - 24 * rise, cx, wy + 8 * rise, "#be395c", "#ffe4ea", 1);
+      oval(cx, wy - 24 * rise, cx + 32 * rise, wy + 8 * rise, "#be395c", "#ffe4ea", 1);
+    }
+
+    function drawSparkles(cx, cy, t) {
+      for (const [ang, dist, size, col] of sparkles) {
+        const travel = dist * (0.45 + 0.55 * Math.sin(t * 1.6 + ang));
+        const sx = cx + Math.cos(ang + t * 0.25) * travel;
+        const sy = cy + Math.sin(ang + t * 0.25) * travel * 0.72;
+        const twinkle = 0.4 + 0.6 * Math.abs(Math.sin(t * 4.5 + ang * 3));
+        const r = size * twinkle;
+        line([sx - r * 1.6, sy, sx + r * 1.6, sy], col, 2);
+        line([sx, sy - r * 1.6, sx, sy + r * 1.6], col, 2);
+      }
+    }
+
+    function animate(now) {
+      elapsed += Math.min((now - lastFrame) / 1000, 0.05);
+      lastFrame = now;
+      const t = elapsed % 32;
+      const cx = W / 2;
+      ctx.clearRect(0, 0, W, H);
+      drawSky(t);
+      drawLights(t);
+      snow.forEach(([sx, sy, speed, r], i) => {
+        const ny = (sy + t * speed) % H;
+        const nx = (sx + Math.sin(t * 1.4 + i) * 14) % W;
+        oval(nx - r, ny - r, nx + r, ny + r, "#dce6f7");
+      });
+      drawPines();
+
+      if (t < 3.5) {
+        const alpha = smoothstep(0, 0.7, t) * (1 - smoothstep(2.9, 3.5, t));
+        text("Merry Christmas Niyati", cx, H * 0.44, 46, lerpColor(SKY_MID, "#fff3dc", alpha), "italic");
+      } else if (t < 9) {
+        text("Merry Christmas Niyati", cx, 105, 34, "#f5deb0", "italic");
+        drawSanta(cx, 555, t);
+      } else if (t < 15.5) {
+        const openT = smoothstep(0, 1.3, t - 9);
+        text("Merry Christmas Niyati", cx, 105, 32, "#f5deb0", "italic");
+        drawOpenCard(cx, 505, openT);
+      } else if (t < 18.5) {
+        const local = t - 15.5;
+        const digit = Math.max(1, 3 - Math.floor(local));
+        if (digit !== lastDigit) {
+          lastDigit = digit;
+          playTone(680 + (3 - digit) * 140, 120);
+        }
+        const pulse = 1 + 0.12 * Math.sin((local % 1) * Math.PI);
+        text("Merry Christmas Niyati", cx, 155, 32, "#f5deb0", "italic");
+        oval(cx - 115 * pulse, H * 0.5 - 115 * pulse, cx + 115 * pulse, H * 0.5 + 115 * pulse, null, "#f4a4b8", 4);
+        text(String(digit), cx, H * 0.5, 92, "#ffffff", "bold");
+      } else if (t < 20.5) {
+        lastDigit = null;
+        const openT = smoothstep(18.5, 20.5, t);
+        const boxY = 740;
+        text("Merry Christmas Niyati", cx, 105, 34, "#f5deb0", "italic");
+        rect(cx - 125, boxY - 120, cx + 125, boxY + 20, "#7c1d38", "#f2c8d6", 2);
+        const lift = 140 * openT;
+        rect(cx - 138 - 110 * openT, boxY - 155 - lift, cx + 138 - 110 * openT, boxY - 120 - lift, "#9e2438", "#f7dce2", 2);
+      } else {
+        const bloom = smoothstep(20.5, 24.5, t);
+        const sway = Math.sin(t * 1.8) * 0.12;
+        drawSparkles(cx, 500, t);
+        text("Merry Christmas Niyati", cx, 105, 36, "#f5deb0", "italic");
+        drawBouquet(cx, 770, bloom, sway);
+      }
+      requestAnimationFrame(animate);
+    }
+
+    document.querySelector("#replay").addEventListener("click", () => {
+      elapsed = 0;
+      lastDigit = null;
+    });
+    document.addEventListener("pointerdown", () => {
+      if (audioContext?.state === "suspended") audioContext.resume();
+    }, { once: true });
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
